@@ -95,8 +95,7 @@ b,.num{font-variant-numeric:tabular-nums}
   box-shadow:0 24px 70px rgba(0,0,0,.6),0 0 0 1px rgba(255,255,255,.07);background:#fff}
 #sheet{display:block;width:100%;height:100%}
 #marks{position:absolute;top:0;left:0;width:100%;height:100%;overflow:visible;pointer-events:none}
-#marks path{fill:none;stroke-linecap:round;stroke-linejoin:round}
-.m-maru{stroke:#e8113c} .m-petal{stroke:#ff5c8a} .m-check{stroke:#1f7ae0} .m-partial{stroke:#f0900c}
+#marks path{stroke-linecap:round;stroke-linejoin:round;shape-rendering:geometricPrecision}
 
 .toolbar{display:flex;align-items:center;gap:6px;padding:10px 12px;padding-bottom:max(10px,env(safe-area-inset-bottom));
   background:rgba(14,17,23,.86);backdrop-filter:blur(12px);border-top:1px solid var(--line);z-index:5}
@@ -672,69 +671,129 @@ function replay(el, cls){ el.classList.remove(cls); void el.offsetWidth; el.clas
 /* =======================================================
    まるの かたち（手がきっぽい パス）
    ======================================================= */
-function maruPath(cx, cy, r, seed, rot, ar){
+/* 点列を「筆圧で太さが変わる塗り」に変換する。
+   一定幅のストロークだと どうしても機械的に見えるため。 */
+function penOutline(pts, base, seed, tIn, tOut){
+  const R = seedRand(seed + 5551);
+  const ph1 = R()*6.283, ph2 = R()*6.283;
+  const n = pts.length;
+  const smooth = x => x*x*(3-2*x);
+  const L = [], Rt = [];
+  for (let i=0;i<n;i++){
+    const t = n > 1 ? i/(n-1) : 0;
+    const aIn  = tIn  ? smooth(clamp(t/tIn, 0, 1))       : 1;   // 描き始めは 細く入る
+    const aOut = tOut ? smooth(clamp((1-t)/tOut, 0, 1))  : 1;   // 描き終わりは 抜ける
+    const press = 1 + 0.26*Math.sin(t*6.283*1.3 + ph1) + 0.11*Math.sin(t*6.283*2.9 + ph2);
+    const hw = Math.max(0.35, base * aIn * aOut * press);
+    const p0 = pts[Math.max(0, i-1)], p1 = pts[Math.min(n-1, i+1)];
+    let tx = p1[0]-p0[0], ty = p1[1]-p0[1];
+    const len = Math.hypot(tx, ty) || 1;
+    tx /= len; ty /= len;
+    L.push([pts[i][0] - ty*hw, pts[i][1] + tx*hw]);
+    Rt.push([pts[i][0] + ty*hw, pts[i][1] - tx*hw]);
+  }
+  const f = q => q[0].toFixed(1)+" "+q[1].toFixed(1);
+  let d = "M"+f(L[0]);
+  for (let i=1;i<n;i++) d += "L"+f(L[i]);
+  for (let i=n-1;i>=0;i--) d += "L"+f(Rt[i]);
+  return d + "Z";
+}
+function centerLine(pts){
+  const f = q => q[0].toFixed(1)+" "+q[1].toFixed(1);
+  let d = "M"+f(pts[0]);
+  for (let i=1;i<pts.length;i++) d += "L"+f(pts[i]);
+  return d;
+}
+
+function maruPoints(cx, cy, r, seed, rot, ar){
   const R = seedRand(seed);
-  const rx = r*(1 + (R()-0.5)*0.12), ry = r*(ar == null ? 0.90 : ar)*(0.94 + R()*0.12);
-  const start = -Math.PI*0.55 + (R()-0.5)*0.5;
-  const sweep = Math.PI*2 + 0.28 + R()*0.40;   // すこし はみ出して 一周する
-  const w1 = (R()-0.5)*0.055, w2 = (R()-0.5)*0.05, ph = R()*6.28;
-  const N = 72; let d = "";
+  const rx = r*(1 + (R()-0.5)*0.13), ry = r*(ar == null ? 0.90 : ar)*(0.94 + R()*0.12);
+  const start = -Math.PI*0.55 + (R()-0.5)*0.6;
+  const sweep = Math.PI*2 + 0.22 + R()*0.42;      // 描き始めを 少し追い越して閉じる
+  const w1 = (R()-0.5)*0.085, w2 = (R()-0.5)*0.055, ph = R()*6.283;
+  const lean = (R()-0.5)*0.14;                    // 全体の わずかな歪み
+  const N = 86, out = [];
   const cr = Math.cos(rot), sr = Math.sin(rot);
   for (let i=0;i<=N;i++){
     const t = i/N, a = start + sweep*t;
-    const k = 1 + Math.sin(a*2 + ph)*w1 + Math.sin(a*3 + ph*1.7)*w2 + t*0.04;
-    const px = Math.cos(a)*rx*k, py = Math.sin(a)*ry*k;
-    d += (i ? "L" : "M") + (cx + px*cr - py*sr).toFixed(1) + " " + (cy + px*sr + py*cr).toFixed(1) + " ";
+    const k = 1 + Math.sin(a*2 + ph)*w1 + Math.sin(a*3 + ph*1.7)*w2 + t*0.035;
+    let px = Math.cos(a)*rx*k, py = Math.sin(a)*ry*k*(1 + lean*Math.cos(a));
+    out.push([cx + px*cr - py*sr, cy + px*sr + py*cr]);
   }
-  return d;
+  return out;
 }
-function petalPath(cx, cy, r, seed, rot){
+function petalPoints(cx, cy, r, seed, rot){
   const R = seedRand(seed + 7717);
-  const lobes = 8, rr = r*1.02, ph = R()*6.28;
-  const N = 200; let d = "";
+  const lobes = 8, rr = r*1.02, ph = R()*6.283;
+  const N = 220, out = [];
   for (let i=0;i<=N;i++){
     const t = i/N, a = t*Math.PI*2 + rot;
     const k = 1 + 0.30*Math.pow(Math.abs(Math.sin(lobes*a/2)), 0.8) + Math.sin(a*3+ph)*0.02;
-    d += (i ? "L" : "M") + (cx + Math.cos(a)*rr*k).toFixed(1) + " " + (cy + Math.sin(a)*rr*k*0.94).toFixed(1) + " ";
+    out.push([cx + Math.cos(a)*rr*k, cy + Math.sin(a)*rr*k*0.94]);
   }
-  return d + "Z";
+  return out;
 }
-function checkPath(cx, cy, r, seed, rot){
-  const R = seedRand(seed + 313);
-  const j = () => (R()-0.5)*r*0.10;
-  const pts = [[-0.60,-0.10],[-0.14,0.52],[0.66,-0.62]];
-  const cr = Math.cos(rot*0.6), sr = Math.sin(rot*0.6);
-  let d = "";
-  pts.forEach((p,i) => {
-    const px = p[0]*r + j(), py = p[1]*r + j();
-    d += (i ? "L" : "M") + (cx + px*cr - py*sr).toFixed(1) + " " + (cy + px*sr + py*cr).toFixed(1) + " ";
-  });
-  return d;
-}
-function trianglePath(cx, cy, r, seed, rot){
+function trianglePoints(cx, cy, r, seed, rot){
   const R = seedRand(seed + 9911);
-  const pts = [];
+  const corner = [];
   for (let i=0;i<3;i++){
     const a = -Math.PI/2 + i*(Math.PI*2/3) + rot*0.7 + (R()-0.5)*0.12;
     const rr = r*(1.06 + (R()-0.5)*0.10);
-    pts.push([cx + Math.cos(a)*rr, cy + Math.sin(a)*rr*0.97]);
+    corner.push([cx + Math.cos(a)*rr, cy + Math.sin(a)*rr*0.97]);
   }
-  const f = q => q[0].toFixed(1)+" "+q[1].toFixed(1);
-  const ov = [pts[0][0] + (pts[1][0]-pts[0][0])*0.20, pts[0][1] + (pts[1][1]-pts[0][1])*0.20];
-  return "M"+f(pts[0])+"L"+f(pts[1])+"L"+f(pts[2])+"L"+f(pts[0])+"L"+f(ov);
+  const seq = [corner[0], corner[1], corner[2], corner[0],
+               [corner[0][0] + (corner[1][0]-corner[0][0])*0.22,
+                corner[0][1] + (corner[1][1]-corner[0][1])*0.22]];
+  const out = [];
+  for (let i=0;i<seq.length-1;i++){
+    const A = seq[i], B = seq[i+1], steps = 14;
+    for (let k=0;k<steps;k++){
+      const t = k/steps;
+      const bow = Math.sin(t*Math.PI) * r*0.022 * (i%2 ? -1 : 1);
+      out.push([A[0] + (B[0]-A[0])*t + bow, A[1] + (B[1]-A[1])*t + bow]);
+    }
+  }
+  out.push(seq[seq.length-1]);
+  return out;
 }
+function checkPoints(cx, cy, r, seed, rot){
+  const R = seedRand(seed + 313);
+  const j = () => (R()-0.5)*r*0.08;
+  const key = [[-0.60,-0.10],[-0.14,0.52],[0.66,-0.62]];
+  const cr = Math.cos(rot*0.6), sr = Math.sin(rot*0.6);
+  const P = key.map(q => {
+    const px = q[0]*r + j(), py = q[1]*r + j();
+    return [cx + px*cr - py*sr, cy + px*sr + py*cr];
+  });
+  const out = [];
+  for (let i=0;i<P.length-1;i++){
+    const A = P[i], B = P[i+1], steps = 16;
+    for (let k=0;k<=steps;k++){
+      const t = k/steps;
+      const bow = Math.sin(t*Math.PI) * r*0.03;
+      out.push([A[0] + (B[0]-A[0])*t, A[1] + (B[1]-A[1])*t - bow]);
+    }
+  }
+  return out;
+}
+
 function markPaths(m){
   const out = [];
-  const kw = m.deco ? 0.40 : 1;   // 大きく描くほど 線は相対的に細く
+  const kw = m.deco ? 0.40 : 1;
+  const push = (pts, base, color, tIn, tOut) => {
+    out.push({ d: penOutline(pts, base*kw, m.seed, tIn, tOut), center: centerLine(pts),
+               cw: base*kw*3.4, color: color });
+  };
   if (m.type === "hanamaru"){
-    out.push({ d: petalPath(m.x, m.y, m.r*0.98, m.seed, m.rot), cls:"m-petal", w: Math.max(2, m.r*0.10*kw), color:"#ff5c8a" });
-    out.push({ d: maruPath(m.x, m.y, m.r*0.72, m.seed, m.rot, m.ar),  cls:"m-maru",  w: Math.max(3, m.r*0.13*kw), color:"#e8113c" });
+    push(petalPoints(m.x, m.y, m.r*0.98, m.seed, m.rot), Math.max(1.4, m.r*0.052), "#ff5c8a", 0.05, 0.05);
+    push(maruPoints(m.x, m.y, m.r*0.72, m.seed, m.rot, m.ar), Math.max(1.8, m.r*0.062), "#e8113c", 0.06, 0.11);
   } else if (m.type === "partial"){
-    out.push({ d: trianglePath(m.x, m.y, m.r, m.seed, m.rot), cls:"m-partial", w: Math.max(3, m.r*0.13), color:"#f0900c" });
+    push(trianglePoints(m.x, m.y, m.r, m.seed, m.rot), Math.max(1.8, m.r*0.070), "#f0900c", 0.05, 0.14);
   } else if (m.type === "check"){
-    out.push({ d: checkPath(m.x, m.y, m.r*1.15, m.seed, m.rot), cls:"m-check", w: Math.max(3, m.r*0.15), color:"#1f7ae0" });
+    push(checkPoints(m.x, m.y, m.r*1.15, m.seed, m.rot), Math.max(1.8, m.r*0.078), "#1f7ae0", 0.10, 0.16);
   } else {
-    out.push({ d: maruPath(m.x, m.y, m.r, m.seed, m.rot, m.ar), cls:"m-maru", w: Math.max(3, m.r*0.13*(m.ar && m.ar < 0.5 ? 0.55 : 1)), color:"#e8113c" });
+    push(maruPoints(m.x, m.y, m.r, m.seed, m.rot, m.ar),
+         Math.max(1.8, m.r*0.062*(m.ar && m.ar < 0.5 ? 0.65 : 1)), "#e8113c", 0.06, 0.12);
   }
   return out;
 }
@@ -971,26 +1030,43 @@ function showCombo(n){
 function drawMark(m, animate, dur){
   const g = document.createElementNS(NS, "g");
   g.setAttribute("data-id", m.id);
+  g.setAttribute("opacity", m.deco ? "0.82" : "0.93");
   const paths = markPaths(m);
-  paths.forEach(p => {
-    const el = document.createElementNS(NS, "path");
-    el.setAttribute("d", p.d);
-    el.setAttribute("class", p.cls);
-    el.setAttribute("stroke-width", p.w);
-    g.appendChild(el);
+  const reveal = [];
+  paths.forEach((p, i) => {
+    const shape = document.createElementNS(NS, "path");
+    shape.setAttribute("d", p.d);
+    shape.setAttribute("fill", p.color);
+    if (animate){
+      const mid = "mk" + m.id + "_" + i;
+      const mask = document.createElementNS(NS, "mask");
+      mask.setAttribute("id", mid);
+      mask.setAttribute("maskUnits", "userSpaceOnUse");
+      const mp = document.createElementNS(NS, "path");
+      mp.setAttribute("d", p.center);
+      mp.setAttribute("fill", "none");
+      mp.setAttribute("stroke", "#fff");
+      mp.setAttribute("stroke-width", p.cw);
+      mp.setAttribute("stroke-linecap", "round");
+      mp.setAttribute("stroke-linejoin", "round");
+      mask.appendChild(mp);
+      g.appendChild(mask);
+      shape.setAttribute("mask", "url(#" + mid + ")");
+      reveal.push(mp);
+    }
+    g.appendChild(shape);
   });
-  if (m.deco) g.setAttribute("opacity", "0.82");
   svg.appendChild(g);
   if (animate){
-    [].forEach.call(g.childNodes, (el, i) => {
+    reveal.forEach((mp, i) => {
       let len = 0;
-      try { len = el.getTotalLength(); } catch(e){}
+      try { len = mp.getTotalLength(); } catch(e){}
       if (!len) return;
-      el.style.strokeDasharray = len;
-      el.style.strokeDashoffset = len;
+      mp.style.strokeDasharray = len;
+      mp.style.strokeDashoffset = len;
       requestAnimationFrame(() => {
-        el.style.transition = "stroke-dashoffset " + ((dur||400)/1000) + "s cubic-bezier(.25,.8,.35,1) " + (i*(dur?0.22:0.07)) + "s";
-        el.style.strokeDashoffset = 0;
+        mp.style.transition = "stroke-dashoffset " + ((dur||400)/1000) + "s cubic-bezier(.25,.8,.35,1) " + (i*(dur?0.22:0.07)) + "s";
+        mp.style.strokeDashoffset = 0;
       });
     });
   }
@@ -1156,12 +1232,11 @@ function renderExport(){
   c.width = baseCanvas.width; c.height = baseCanvas.height;
   const g = c.getContext("2d");
   g.drawImage(baseCanvas, 0, 0);
-  g.lineCap = "round"; g.lineJoin = "round";
   marks.forEach(m => {
-    g.globalAlpha = m.deco ? 0.82 : 1;
+    g.globalAlpha = m.deco ? 0.82 : 0.93;
     markPaths(m).forEach(p => {
-      g.strokeStyle = p.color; g.lineWidth = p.w;
-      g.stroke(new Path2D(p.d));
+      g.fillStyle = p.color;
+      g.fill(new Path2D(p.d));
     });
   });
   g.globalAlpha = 1;

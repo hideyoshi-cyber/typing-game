@@ -115,6 +115,50 @@ b,.num{font-variant-numeric:tabular-nums}
 #sizeRange{width:92px;accent-color:var(--accent)}
 @media(max-width:520px){ .tool span{display:none} .tool{gap:0} .sizer i{display:none} #sizeRange{width:64px} }
 
+/* ---------------- AI ---------------- */
+.setup{width:min(360px,88vw);margin-top:6px}
+.setup summary{list-style:none;cursor:pointer;padding:10px;text-align:center;
+  font-size:12px;letter-spacing:.12em;color:var(--dim);border:1px dashed var(--line);border-radius:10px}
+.setup summary::-webkit-details-marker{display:none}
+.setup summary:hover{color:var(--txt);border-color:#3a4a63}
+.setup[open] summary{border-style:solid;margin-bottom:9px}
+.setup .body{padding:14px;border:1px solid var(--line);border-radius:10px;background:rgba(10,13,19,.5);text-align:left}
+.setup label{display:block;font-size:10px;letter-spacing:.16em;color:var(--dim);margin-bottom:6px}
+.setup input[type=password]{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:8px;
+  background:#0c1016;color:var(--txt);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
+.setup input[type=password]:focus{outline:none;border-color:var(--accent)}
+.setup .row{display:flex;gap:8px;margin-top:9px}
+.setup .row button{flex:1;padding:9px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);
+  color:var(--txt);font-family:var(--font);font-size:12px;font-weight:700;cursor:pointer}
+.setup .row button.go{border-color:transparent;background:var(--accent);color:#0b1220}
+.setup .warn{margin:10px 0 0;font-size:10px;line-height:1.7;color:#6b7688}
+.setup .ok{color:var(--lime)}
+
+#aiCta{position:absolute;left:50%;bottom:22px;transform:translateX(-50%);z-index:4;
+  display:flex;align-items:center;gap:9px;padding:15px 26px;border:none;border-radius:13px;
+  font-family:var(--font);font-size:16px;font-weight:800;letter-spacing:.08em;color:#0b1220;cursor:pointer;
+  background:linear-gradient(180deg,var(--accentLite),var(--accent));box-shadow:0 10px 34px rgba(0,0,0,.5),0 0 26px var(--accentSoft);
+  animation:ctaIn .4s cubic-bezier(.2,1.4,.4,1) both}
+@keyframes ctaIn{from{opacity:0;transform:translateX(-50%) translateY(14px)}to{opacity:1;transform:translateX(-50%)}}
+#aiCta:active{transform:translateX(-50%) translateY(2px)}
+#aiCta[hidden]{display:none}
+#aiBtn{flex:none;padding:0 13px;height:40px;border:1px solid var(--accent);border-radius:10px;background:transparent;
+  color:var(--accent);font-family:var(--font);font-size:13px;font-weight:800;letter-spacing:.08em;cursor:pointer}
+#aiBtn:hover{background:var(--accentSoft)}
+#aiBtn:disabled{opacity:.4;cursor:default}
+
+#scan{position:absolute;inset:0;z-index:6;display:none;align-items:center;justify-content:center;flex-direction:column;
+  gap:14px;background:rgba(6,9,14,.72);backdrop-filter:blur(3px)}
+#scan.on{display:flex}
+.scanline{position:absolute;left:0;right:0;height:3px;background:linear-gradient(90deg,transparent,var(--accent),transparent);
+  box-shadow:0 0 22px var(--accent);animation:scanMove 1.7s ease-in-out infinite}
+@keyframes scanMove{0%,100%{top:8%}50%{top:92%}}
+.scantext{font-size:14px;font-weight:800;letter-spacing:.18em;color:var(--accent);text-shadow:0 0 18px var(--accentSoft)}
+.scansub{font-size:11px;letter-spacing:.1em;color:var(--dim)}
+.aiNote{margin:0 0 14px;padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:rgba(10,13,19,.5);
+  font-size:11px;line-height:1.7;color:var(--dim);text-align:left}
+.aiNote b{color:var(--amber)}
+
 /* ---------------- CAMERA ---------------- */
 #camScreen{background:#05070a;z-index:11}
 .camwrap{flex:1;position:relative;overflow:hidden;display:flex;align-items:center;justify-content:center}
@@ -215,6 +259,20 @@ b,.num{font-variant-numeric:tabular-nums}
   <input type="file" id="fileInput" accept="image/*" hidden>
   <input type="file" id="camInput" accept="image/*" capture="environment" hidden>
 
+  <details class="setup" id="setup">
+    <summary id="setupSummary">AI採点の設定</summary>
+    <div class="body">
+      <label>ANTHROPIC API KEY</label>
+      <input type="password" id="apiKey" placeholder="sk-ant-..." autocomplete="off" spellcheck="false">
+      <div class="row">
+        <button class="go" id="keySave">保存</button>
+        <button id="keyClear">削除</button>
+      </div>
+      <p class="warn">キーはこの端末のブラウザ内（localStorage）にのみ保存され、採点のたびに Anthropic API へ直接送信されます。<br>
+      共有PCや、このページを公開URLに置く場合は使わないでください。</p>
+    </div>
+  </details>
+
   <div class="tiles" id="tiles"></div>
   <label class="opt"><input type="checkbox" id="voiceChk" checked> ボイス（節目で読み上げ）</label>
   <p class="drophint">ドラッグ＆ドロップ / ペーストでも読み込めます</p>
@@ -247,13 +305,20 @@ b,.num{font-variant-numeric:tabular-nums}
         <span class="meter"><u id="comboMeter"></u></span>
       </div>
     </div>
-    <button class="done" id="doneBtn">採点する</button>
+    <button id="aiBtn">AI採点</button>
+    <button class="done" id="doneBtn">結果</button>
   </div>
 
   <div id="stage">
     <div id="canvasWrap">
       <img id="sheet" alt="">
       <svg id="marks" xmlns="http://www.w3.org/2000/svg"></svg>
+    </div>
+    <button id="aiCta" hidden>✦ AIで採点する</button>
+    <div id="scan">
+      <div class="scanline"></div>
+      <div class="scantext">AI 採点中</div>
+      <div class="scansub" id="scanSub">問題を読んでいます…</div>
     </div>
   </div>
 
@@ -275,6 +340,7 @@ b,.num{font-variant-numeric:tabular-nums}
     <div id="newRec"></div>
     <div class="score"><b id="scoreNum">0</b><span>POINTS</span></div>
     <div id="scoreMsg"></div>
+    <div class="aiNote" id="aiNote" hidden></div>
     <div class="rgrid">
       <div class="k1"><i>正解</i><b id="rMaru">0</b></div>
       <div class="k2"><i>花丸</i><b id="rHana">0</b></div>
@@ -668,9 +734,11 @@ async function loadFile(file){
   rg.value = Math.round(w*0.075);
   markSize = +rg.value;
 
+  aiNoteText = ""; recorded = false;
   show("gradeScreen");
   requestAnimationFrame(fitView);
   updateHUD();
+  $("#aiCta").hidden = false;
 }
 
 /* =======================================================
@@ -756,6 +824,7 @@ function updateHUD(){
   $("#comboCount").textContent = combo;
   $("#comboWrap").classList.toggle("hot", combo >= 1);
   $("#comboMeter").style.width = (combo === 0 ? 0 : ((combo % 5) || 5) / 5 * 100) + "%";
+  if (marks.length && !grading) $("#aiCta").hidden = true;
 }
 
 /* =======================================================
@@ -903,23 +972,32 @@ function finish(){
     $("#resultImg").src = resultURL;
   }, "image/png");
 
-  // 記録（科目別）
+  // 記録（科目別・1枚につき1回だけ）
   const st = loadStore(), rec = subjRec(st);
-  const newBest = maxCombo > (rec.best || 0);
-  rec.correct = (rec.correct || 0) + ok;
-  rec.sheets  = (rec.sheets  || 0) + 1;
-  if (newBest) rec.best = maxCombo;
-  const t = todayStr();
-  if (st.lastDate !== t){
-    const y = new Date(); y.setDate(y.getDate()-1);
-    const ys = y.getFullYear()+"-"+(y.getMonth()+1)+"-"+y.getDate();
-    st.streak = (st.lastDate === ys) ? (st.streak || 0) + 1 : 1;
-    st.lastDate = t;
+  const newBest = !recorded && maxCombo > (rec.best || 0);
+  if (!recorded){
+    rec.correct = (rec.correct || 0) + ok;
+    rec.sheets  = (rec.sheets  || 0) + 1;
+    if (newBest) rec.best = maxCombo;
+    const t = todayStr();
+    if (st.lastDate !== t){
+      const y = new Date(); y.setDate(y.getDate()-1);
+      const ys = y.getFullYear()+"-"+(y.getMonth()+1)+"-"+y.getDate();
+      st.streak = (st.lastDate === ys) ? (st.streak || 0) + 1 : 1;
+      st.lastDate = t;
+    }
+    saveStore(st);
+    renderStats();
+    recorded = true;
   }
-  saveStore(st);
-  renderStats();
   $("#newRec").innerHTML = newBest && maxCombo >= 3
     ? '<span class="newrec">COMBO 記録更新 ' + maxCombo + '</span>' : "";
+
+  const noteEl = $("#aiNote");
+  if (aiNoteText && aiNoteText.trim()){
+    noteEl.innerHTML = "<b>AIからの確認事項</b><br>" + aiNoteText.replace(/</g,"&lt;").replace(/\n/g,"<br>");
+    noteEl.hidden = false;
+  } else noteEl.hidden = true;
 
   show("resultScreen");
   countUp($("#scoreNum"), score, 900);
@@ -953,6 +1031,193 @@ function toast(msg, ms){
   el.innerHTML = msg; el.classList.add("on");
   clearTimeout(toastT);
   toastT = setTimeout(() => el.classList.remove("on"), ms || 4200);
+}
+
+/* =======================================================
+   AI 採点（Anthropic Claude / 公式 SDK をブラウザから直接）
+   ======================================================= */
+const AI_MODEL = "claude-opus-5";
+const KEY_STORE = "marutsuke.apikey";
+let aiClient = null, grading = false, aiNoteText = "", recorded = false;
+
+function getKey(){ try { return localStorage.getItem(KEY_STORE) || ""; } catch(e){ return ""; } }
+function setKey(v){
+  try { v ? localStorage.setItem(KEY_STORE, v) : localStorage.removeItem(KEY_STORE); } catch(e){}
+  aiClient = null;
+  renderKeyState();
+}
+function renderKeyState(){
+  const has = !!getKey();
+  $("#setupSummary").innerHTML = has
+    ? 'AI採点の設定　<span class="ok">● 設定済み</span>'
+    : 'AI採点の設定（APIキーが必要です）';
+  $("#aiBtn").disabled = false;
+}
+async function getClient(){
+  if (aiClient) return aiClient;
+  const key = getKey();
+  if (!key) return null;
+  const mod = await import("https://esm.sh/@anthropic-ai/sdk");
+  const Anthropic = mod.default || mod.Anthropic;
+  aiClient = new Anthropic({ apiKey: key, dangerouslyAllowBrowser: true });
+  return aiClient;
+}
+
+/* API に送る画像（長辺 1568px / これ以上は API 側で縮小されるだけ） */
+function imageForAI(){
+  const MAX = 1568;
+  const sc = Math.min(1, MAX / Math.max(baseCanvas.width, baseCanvas.height));
+  const w = Math.round(baseCanvas.width*sc), h = Math.round(baseCanvas.height*sc);
+  const c = document.createElement("canvas");
+  c.width = w; c.height = h;
+  c.getContext("2d").drawImage(baseCanvas, 0, 0, w, h);
+  return c.toDataURL("image/jpeg", 0.9).split(",")[1];
+}
+
+const GRADE_SCHEMA = {
+  type: "object",
+  properties: {
+    items: {
+      type: "array",
+      description: "プリント上の設問。上から順に並べる。",
+      items: {
+        type: "object",
+        properties: {
+          no:       { type:"string", description:"設問番号。番号がなければ通し番号。" },
+          question: { type:"string", description:"設問の内容。" },
+          written:  { type:"string", description:"子供が実際に書いた答え。空欄なら空文字。" },
+          answer:   { type:"string", description:"あなたが導いた正しい答え。" },
+          verdict:  { type:"string", enum:["correct","partial","wrong","unknown"] },
+          box:      { type:"array", items:{type:"number"},
+                      description:"子供が書いた答えを囲む矩形 [x, y, width, height]。画像の左上を0、右下を1000とする正規化座標。" }
+        },
+        required:["no","question","written","answer","verdict","box"],
+        additionalProperties:false
+      }
+    },
+    note: { type:"string", description:"読み取れなかった設問など、大人が確認すべき点。なければ空文字。" }
+  },
+  required:["items","note"],
+  additionalProperties:false
+};
+
+function gradePrompt(){
+  const d = subjDef();
+  return [
+"これは小学生（高学年）の" + d.name + "のプリントを撮影した画像です。採点してください。",
+"",
+"手順:",
+"1. プリント上の設問を、上から順にすべて拾う。",
+"2. 各設問について、あなた自身が問題を解いて正しい答えを求める。",
+"3. 子供が手書きで書いた答えを読み取る。",
+"4. 両者を照合して判定する。",
+"5. 子供が書いた答えの位置を、正規化座標の矩形で返す。",
+"",
+"判定の基準:",
+"- correct : 答えが正しい。表記ゆれ（送り仮名・大文字小文字など）は正解として扱う。",
+"- partial : 一部は合っているが不十分。記述問題で要素が欠けている、漢字の一部だけ違う、単位の書き忘れなど。",
+"- wrong   : 明確に間違っている。",
+"- unknown : 空欄である、または手書きが読み取れず確信が持てない。",
+"",
+"重要:",
+"- 読み取りに自信が持てないものを wrong にしないこと。必ず unknown にする。誤って不正解にするのが最も避けたい失敗です。",
+"- 答えが書かれていない設問は unknown にする。",
+"- box は必ず「子供が書いた答え」を囲むこと。設問文や番号ではない。",
+"- 記述問題で正解が一意に定まらない場合は、明確な誤りがない限り correct か partial にする。",
+"- note には、unknown にした設問番号とその理由を日本語で簡潔に書く。"
+  ].join("\n");
+}
+
+async function aiGrade(){
+  if (grading) return;
+  if (!baseCanvas){ toast("先にプリントの画像を読み込んでください。"); return; }
+  if (!getKey()){
+    show("startScreen");
+    $("#setup").open = true;
+    toast("AI採点には Anthropic の API キーが必要です。<br>設定欄に貼り付けて保存してください。", 6000);
+    return;
+  }
+  grading = true;
+  $("#aiBtn").disabled = true;
+  $("#aiCta").hidden = true;
+  $("#scan").classList.add("on");
+  $("#scanSub").textContent = "問題を読んでいます…";
+  const tick = setInterval(() => {
+    const msgs = ["問題を読んでいます…","答えを確かめています…","手書きを読み取っています…","照合しています…"];
+    $("#scanSub").textContent = msgs[(Math.random()*msgs.length)|0];
+  }, 2600);
+
+  try {
+    const client = await getClient();
+    if (!client) throw new Error("no-client");
+    const res = await client.messages.create({
+      model: AI_MODEL,
+      max_tokens: 16000,
+      output_config: { effort: "high", format: { type:"json_schema", schema: GRADE_SCHEMA } },
+      messages: [{
+        role: "user",
+        content: [
+          { type:"image", source:{ type:"base64", media_type:"image/jpeg", data: imageForAI() } },
+          { type:"text",  text: gradePrompt() }
+        ]
+      }]
+    });
+    let text = "";
+    for (const b of res.content) if (b.type === "text") text += b.text;
+    const data = JSON.parse(text);
+    clearInterval(tick);
+    $("#scan").classList.remove("on");
+    await revealGrading(data);
+  } catch(e){
+    clearInterval(tick);
+    $("#scan").classList.remove("on");
+    $("#aiCta").hidden = marks.length > 0;
+    const st = e && e.status;
+    toast(
+      st === 401 ? "API キーが正しくないようです。設定を確認してください。" :
+      st === 429 ? "リクエストが混み合っています。少し待ってからもう一度。" :
+      st === 400 ? "リクエストが受け付けられませんでした（" + ((e.error && e.error.error && e.error.error.message) || "400") + "）" :
+      (e && e.message === "no-client") ? "API キーが設定されていません。" :
+      "AI 採点に失敗しました：" + (e && e.message ? e.message : e) + "<br>ネットワークとキーを確認してください。",
+      7000);
+  }
+  grading = false;
+  $("#aiBtn").disabled = false;
+}
+
+/* 判定を マークに変換して 1つずつ 出していく（ここが 見せ場） */
+const VERDICT_MARK = { correct:"maru", partial:"partial", wrong:"check" };
+async function revealGrading(data){
+  const items = (data && data.items) || [];
+  aiNoteText = (data && data.note) || "";
+  const placed = [];
+  for (const it of items){
+    const type = VERDICT_MARK[it.verdict];
+    if (!type || !Array.isArray(it.box) || it.box.length < 4) continue;
+    const cx = (it.box[0] + it.box[2]/2) / 1000 * baseCanvas.width;
+    const cy = (it.box[1] + it.box[3]/2) / 1000 * baseCanvas.height;
+    if (!isFinite(cx) || !isFinite(cy)) continue;
+    placed.push({ type:type, x:cx, y:cy, r:Math.max(it.box[2]/1000*baseCanvas.width, it.box[3]/1000*baseCanvas.height)*0.72 });
+  }
+  if (!placed.length){
+    toast("設問を読み取れませんでした。<br>プリント全体が明るく写るように撮り直すか、手動で採点してください。", 6000);
+    $("#aiCta").hidden = false;
+    return;
+  }
+  for (const p of placed){
+    const sc = imgToScreen(p.x, p.y);
+    const keep = markSize;
+    markSize = clamp(p.r*2, baseCanvas.width*0.03, baseCanvas.width*0.16);
+    addMark(p.type, p.x, p.y, sc[0], sc[1]);
+    markSize = keep;
+    await new Promise(r => setTimeout(r, 330));
+  }
+  await new Promise(r => setTimeout(r, 700));
+  finish();
+}
+function imgToScreen(ix, iy){
+  const rect = stage.getBoundingClientRect();
+  return [rect.left + view.tx + ix*view.s, rect.top + view.ty + iy*view.s];
 }
 
 /* ---------------- カメラ ---------------- */
@@ -1048,6 +1313,15 @@ document.querySelectorAll(".tool[data-mode]").forEach(b => {
 $("#undoBtn").addEventListener("click", undo);
 $("#sizeRange").addEventListener("input", e => { markSize = +e.target.value; });
 $("#doneBtn").addEventListener("click", finish);
+$("#aiBtn").addEventListener("click", aiGrade);
+$("#aiCta").addEventListener("click", aiGrade);
+$("#keySave").addEventListener("click", () => {
+  const v = $("#apiKey").value.trim();
+  if (!v){ toast("キーが入力されていません。"); return; }
+  setKey(v); $("#apiKey").value = "";
+  toast("保存しました。プリントを読み込むと AI採点 が使えます。");
+});
+$("#keyClear").addEventListener("click", () => { setKey(""); $("#apiKey").value = ""; toast("キーを削除しました。"); });
 $("#backBtn").addEventListener("click", () => show("startScreen"));
 $("#saveBtn").addEventListener("click", savePNG);
 $("#againBtn").addEventListener("click", () => { show("startScreen"); $("#fileInput").click(); });
@@ -1081,6 +1355,7 @@ addEventListener("paste", e => {
   } catch(e){}
   $("#voiceChk").checked = voiceOn;
   setSubject(subject);
+  renderKeyState();
 })();
 </script>
 </body>

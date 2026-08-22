@@ -110,6 +110,11 @@ b,.num{font-variant-numeric:tabular-nums}
 .tool[data-mode="partial"] em{color:var(--tri)}
 .tool[data-mode="check"] em{color:var(--cyan)}
 .tool.active{border-color:transparent;background:#243044;box-shadow:inset 0 0 0 1.5px var(--accent),0 0 18px var(--accentSoft)}
+.tool.go{flex:1.6;border:none;color:#06251a;background:linear-gradient(180deg,#7ff0a8,#2fc97a);
+  font-size:15px;font-weight:800}
+.tool.go b{font-size:17px;margin:0 2px}
+.tool.go:hover{filter:brightness(1.07)}
+.tool.go:disabled{opacity:.35;cursor:default;filter:none}
 .sizer{display:flex;align-items:center;gap:8px;padding:0 8px;flex:none}
 .sizer i{font-style:normal;font-size:10px;letter-spacing:.16em;color:var(--dim)}
 #sizeRange{width:92px;accent-color:var(--accent)}
@@ -357,6 +362,7 @@ b,.num{font-variant-numeric:tabular-nums}
   <div class="toolbar">
     <button class="tool" id="trayAddFile"><em>＋</em><span>画像を追加</span></button>
     <button class="tool" id="trayAddCam"><em>◉</em><span>撮影して追加</span></button>
+    <button class="tool go" id="trayStart2">採点開始（<b id="trayCount2">0</b>枚）</button>
   </div>
 </div>
 
@@ -836,7 +842,9 @@ function clearQueue(){
 }
 function renderTray(){
   $("#trayCount").textContent = queue.length;
+  $("#trayCount2").textContent = queue.length;
   $("#trayStart").disabled = !queue.length;
+  $("#trayStart2").disabled = !queue.length;
   $("#trayGrid").innerHTML = queue.length
     ? queue.map((q,i) =>
         '<div class="thumb"><img src="'+q.url+'" alt=""><span class="n">'+(i+1)+'</span>' +
@@ -857,7 +865,13 @@ async function nextSheet(){
   qIdx++;
   if (qIdx >= queue.length){ showSummary(); return; }
   updateQBadge();
-  await loadFile(queue[qIdx].file);
+  try {
+    await loadFile(queue[qIdx].file);
+  } catch(e){
+    toast("この画像を開けませんでした：<br>" + ((e && e.message) || e) + "<br>別の写真で試してください。", 8000);
+    renderTray(); show("trayScreen");
+    return;
+  }
   updateQBadge();
   if (getKey()) aiGrade();          // キーがあれば そのまま自動で採点する
 }
@@ -1808,7 +1822,9 @@ $("#againBtn").addEventListener("click", () => {
   else $("#fileInput").click();
 });
 $("#trayBack").addEventListener("click", () => show("startScreen"));
-$("#trayStart").addEventListener("click", () => { audioInit(); startQueue(); });
+const onTrayStart = () => { audioInit(); startQueue(); };
+$("#trayStart").addEventListener("click", onTrayStart);
+$("#trayStart2").addEventListener("click", onTrayStart);
 $("#trayAddFile").addEventListener("click", () => $("#fileInput").click());
 $("#trayAddCam").addEventListener("click", () => { audioInit(); isTouch ? $("#camInput").click() : openCamera(); });
 $("#trayGrid").addEventListener("click", e => {

@@ -128,6 +128,7 @@ b,.num{font-variant-numeric:tabular-nums}
 .setup[open] summary{border-style:solid;margin-bottom:9px}
 .setup .body{padding:14px;border:1px solid var(--line);border-radius:10px;background:rgba(10,13,19,.5);text-align:left}
 .setup label{display:block;font-size:10px;letter-spacing:.16em;color:var(--dim);margin-bottom:6px}
+.setup label.second{margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
 .setup input[type=password]{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:8px;
   background:#0c1016;color:var(--txt);font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:12px}
 .setup input[type=password]:focus{outline:none;border-color:var(--accent)}
@@ -346,18 +347,25 @@ b,.num{font-variant-numeric:tabular-nums}
   </details>
 
   <details class="setup" id="sndSetup">
-    <summary id="sndSummary">正解音の設定</summary>
+    <summary id="sndSummary">音の設定</summary>
     <div class="body">
-      <label>手持ちの音声ファイル（MP3 / WAV / M4A）</label>
-      <input type="file" id="coinFile" accept="audio/*" hidden>
+      <input type="file" id="sndFile" accept="audio/*" hidden>
+      <label>正解音（連続正解でピッチが上がります）</label>
       <div class="row">
-        <button class="go" id="coinPick">ファイルを選ぶ</button>
-        <button id="coinTest">試聴</button>
-        <button id="coinClear">合成音に戻す</button>
+        <button class="go" data-snd="coin" data-act="pick">ファイルを選ぶ</button>
+        <button data-snd="coin" data-act="test">試聴</button>
+        <button data-snd="coin" data-act="clear">合成音に戻す</button>
       </div>
-      <p class="keyinfo" id="coinInfo"></p>
-      <p class="warn">読み込んだ音はこの端末のブラウザ内にだけ保存されます。<br>
-      連続正解でこの音のピッチが上がっていきます。1.5MB まで。</p>
+      <p class="keyinfo" id="info-coin"></p>
+      <label class="second">満点の音（100点で花丸が出るとき）</label>
+      <div class="row">
+        <button class="go" data-snd="perfect" data-act="pick">ファイルを選ぶ</button>
+        <button data-snd="perfect" data-act="test">試聴</button>
+        <button data-snd="perfect" data-act="clear">合成音に戻す</button>
+      </div>
+      <p class="keyinfo" id="info-perfect"></p>
+      <p class="warn">読み込んだ音はこの端末のブラウザ内にだけ保存され、どこにも送信されません。<br>
+      1ファイル 1.5MB まで。</p>
     </div>
   </details>
 
@@ -546,39 +554,48 @@ function sparkle(when, n){
     note(1800 + Math.random()*2400, when + i*0.035, 0.09, {type:"sine", gain:0.045, rev:0.6});
   }
 }
-/* 手持ちの音声ファイルを 正解音として使う（未設定なら 合成音） */
-const COIN_STORE = "marutsuke.coin";
-let coinBuf = null, coinPending = false;
-function coinStored(){ try { return localStorage.getItem(COIN_STORE) || ""; } catch(e){ return ""; } }
-async function decodeCoin(){
-  const data = coinStored();
-  if (!data || !actx || coinPending) return;
-  coinPending = true;
+/* 手持ちの音声ファイルを 効果音として使う（未設定なら 合成音） */
+const SND = {
+  coin:    { store:"marutsuke.coin",    buf:null, label:"正解音",   synth:"合成したコイン音" },
+  perfect: { store:"marutsuke.perfect", buf:null, label:"満点の音", synth:"合成したジングル" }
+};
+function sndStored(k){ try { return localStorage.getItem(SND[k].store) || ""; } catch(e){ return ""; } }
+async function decodeSnd(k){
+  const data = sndStored(k);
+  const slot = SND[k];
+  if (!data || !actx || slot.busy) return;
+  slot.busy = true;
   try {
     const bin = atob(data.slice(data.indexOf(",") + 1));
     const arr = new Uint8Array(bin.length);
     for (let i=0;i<bin.length;i++) arr[i] = bin.charCodeAt(i);
-    coinBuf = await actx.decodeAudioData(arr.buffer);
-  } catch(e){ coinBuf = null; }
-  coinPending = false;
-  renderCoinState();
+    slot.buf = await actx.decodeAudioData(arr.buffer);
+  } catch(e){ slot.buf = null; }
+  slot.busy = false;
+  renderSndState();
 }
-function renderCoinState(){
-  const has = !!coinStored();
-  $("#sndSummary").innerHTML = has
-    ? '正解音の設定　<span class="ok">● 差し替えずみ</span>'
-    : "正解音の設定（いまは合成音）";
-  const info = $("#coinInfo");
-  info.className = "keyinfo" + (has && !coinBuf ? " bad" : has ? " good" : "");
-  info.textContent = !has ? "合成したコイン音を鳴らしています"
-    : coinBuf ? "読み込みずみ（" + coinBuf.duration.toFixed(2) + "秒）"
-              : "保存ずみ。試聴を押すと読み込みます。";
+function renderSndState(){
+  let any = false;
+  for (const k in SND){
+    const has = !!sndStored(k);
+    if (has) any = true;
+    const info = $("#info-" + k);
+    if (!info) continue;
+    info.className = "keyinfo" + (has && !SND[k].buf ? "" : has ? " good" : "");
+    info.textContent = !has ? SND[k].synth + "を鳴らしています"
+      : SND[k].buf ? "読み込みずみ（" + SND[k].buf.duration.toFixed(2) + "秒）"
+                   : "保存ずみ。試聴を押すと読み込みます。";
+  }
+  $("#sndSummary").innerHTML = any
+    ? '音の設定　<span class="ok">● 差し替えずみ</span>'
+    : "音の設定（いまは合成音）";
 }
-function playCoinSample(combo){
-  if (!coinBuf || !actx) return false;
+function playSnd(k, rate){
+  const slot = SND[k];
+  if (!slot || !slot.buf || !actx) return false;
   const src = actx.createBufferSource();
-  src.buffer = coinBuf;
-  src.playbackRate.value = Math.pow(2, Math.min(combo, 9)/12);   // 連続正解でピッチが上がる
+  src.buffer = slot.buf;
+  src.playbackRate.value = rate || 1;
   const g = actx.createGain(); g.gain.value = 0.9;
   src.connect(g); g.connect(master);
   if (verb){ const rg = actx.createGain(); rg.gain.value = 0.16; g.connect(rg); rg.connect(verb); }
@@ -594,8 +611,23 @@ function coin(when, k, gain){
 }
 function sfxCorrect(combo){
   audioInit(); if (!actx) return;
-  if (playCoinSample(combo)) return;
+  if (playSnd("coin", Math.pow(2, Math.min(combo, 9)/12))) return;   // 連続正解でピッチが上がる
   coin(0, Math.pow(2, Math.min(combo, 9)/12), 0.13);
+}
+
+/* 満点のジングル。上に駆け上がって 高い音で伸ばす、ごほうびの響き。 */
+function sfx1Up(){
+  audioInit(); if (!actx) return;
+  if (playSnd("perfect", 1)) return;
+  const C5 = 523.25;
+  const seq = [[7,0],[12,0.085],[16,0.17],[19,0.255],[12,0.40],[16,0.485],[19,0.57],[24,0.655]];
+  seq.forEach((p, i) => {
+    const f = C5 * Math.pow(2, p[0]/12), last = i === seq.length-1;
+    note(f,   p[1], last ? 0.95 : 0.115, { type:"square",   gain: last ? 0.15 : 0.125, rev: last ? 0.5 : 0.2 });
+    note(f/2, p[1], last ? 0.90 : 0.100, { type:"triangle", gain: 0.065, rev:0.2 });
+  });
+  note(C5*Math.pow(2, 28/12), 0.655, 0.9, { type:"square", gain:0.06, rev:0.6 });
+  sparkle(0.74, 12);
 }
 function sfxHanamaru(combo){
   sfxCorrect(combo);
@@ -1179,7 +1211,7 @@ async function hanamaruFlourish(){
               r: r, seed:(Math.random()*1e9)|0, rot: rnd(-0.12, 0.12) };
   marks.push(m);
   drawMark(m, true, 1250);
-  sfxHanamaruBig();
+  sfx1Up();
   showPraise("満点 — 花丸！");
   flash(0.42);
   confetti(110);
@@ -1992,45 +2024,46 @@ $("#keySave").addEventListener("click", () => {
   toast("保存しました。プリントを読み込むと AI採点 が使えます。");
 });
 $("#keyTest").addEventListener("click", testKey);
-$("#coinPick").addEventListener("click", () => { audioInit(); $("#coinFile").click(); });
-$("#coinFile").addEventListener("change", e => {
+let sndSlot = "coin";
+$("#sndSetup").addEventListener("click", async e => {
+  const btn = e.target.closest("button[data-snd]");
+  if (!btn) return;
+  const k = btn.getAttribute("data-snd"), act = btn.getAttribute("data-act");
+  audioInit();
+  if (act === "pick"){ sndSlot = k; $("#sndFile").click(); return; }
+  if (act === "test"){
+    if (!SND[k].buf) await decodeSnd(k);
+    if (!playSnd(k, k === "coin" ? Math.pow(2, 3/12) : 1)){
+      k === "coin" ? sfxCorrect(3) : sfx1Up();
+      toast(SND[k].synth + "を鳴らしました。", 2400);
+    }
+    return;
+  }
+  if (act === "clear"){
+    try { localStorage.removeItem(SND[k].store); } catch(err){}
+    SND[k].buf = null; renderSndState();
+    k === "coin" ? sfxCorrect(0) : sfx1Up();
+    toast(SND[k].label + "を合成音に戻しました。", 2600);
+  }
+});
+$("#sndFile").addEventListener("change", e => {
   const f = e.target.files && e.target.files[0];
   e.target.value = "";
   if (!f) return;
   if (f.size > 1.5*1024*1024){ toast("ファイルが大きすぎます（1.5MB まで）。", 5000); return; }
+  const k = sndSlot;
   const fr = new FileReader();
   fr.onload = async () => {
-    try { localStorage.setItem(COIN_STORE, fr.result); }
+    try { localStorage.setItem(SND[k].store, fr.result); }
     catch(err){ toast("保存できませんでした。もっと短い音を選んでください。", 5000); return; }
-    coinBuf = null;
+    SND[k].buf = null;
     audioInit();
-    await decodeCoin();
-    if (coinBuf){ playCoinSample(0); toast("正解音を差し替えました。", 3000); }
-    else { toast("この音声形式は読み込めませんでした。MP3 か WAV で試してください。", 6000); }
+    await decodeSnd(k);
+    if (SND[k].buf){ playSnd(k, 1); toast(SND[k].label + "を差し替えました。", 3000); }
+    else toast("この音声形式は読み込めませんでした。MP3 か WAV で試してください。", 6000);
   };
   fr.readAsDataURL(f);
 });
-$("#coinTest").addEventListener("click", async () => {
-  audioInit();
-  if (!coinBuf) await decodeCoin();
-  if (!playCoinSample(3)) { sfxCorrect(3); toast("合成音を鳴らしました。", 2400); }
-});
-$("#coinClear").addEventListener("click", () => {
-  try { localStorage.removeItem(COIN_STORE); } catch(e){}
-  coinBuf = null; renderCoinState(); sfxCorrect(0);
-  toast("合成音に戻しました。", 2600);
-});
-$("#keyClear").addEventListener("click", () => { setKey(""); $("#apiKey").value = ""; toast("キーを削除しました。"); });
-$("#backBtn").addEventListener("click", () => { if (queue.length){ renderTray(); show("trayScreen"); } else show("startScreen"); });
-$("#saveBtn").addEventListener("click", savePNG);
-$("#againBtn").addEventListener("click", () => {
-  if (queue.length > 1 && qIdx >= 0){ nextSheet(); return; }
-  clearQueue();
-  show("startScreen");
-  if (lastSource === "camera"){ isTouch ? $("#camInput").click() : openCamera(); }
-  else $("#fileInput").click();
-});
-$("#trayBack").addEventListener("click", () => show("startScreen"));
 const onTrayStart = () => { audioInit(); startQueue(); };
 $("#trayStart").addEventListener("click", onTrayStart);
 $("#trayStart2").addEventListener("click", onTrayStart);
@@ -2084,7 +2117,7 @@ addEventListener("unhandledrejection", e => {
   $("#voiceChk").checked = voiceOn;
   setSubject(subject);
   renderKeyState();
-  renderCoinState();
+  renderSndState();
 })();
 </script>
 </body>

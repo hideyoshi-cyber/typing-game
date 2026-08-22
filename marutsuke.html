@@ -132,6 +132,10 @@ b,.num{font-variant-numeric:tabular-nums}
   color:var(--txt);font-family:var(--font);font-size:12px;font-weight:700;cursor:pointer}
 .setup .row button.go{border-color:transparent;background:var(--accent);color:#0b1220}
 .setup .warn{margin:10px 0 0;font-size:10px;line-height:1.7;color:#6b7688}
+.setup .keyinfo{margin:9px 0 0;font-size:10px;line-height:1.7;color:var(--dim);
+  font-family:ui-monospace,SFMono-Regular,Menlo,monospace;word-break:break-all}
+.setup .keyinfo.bad{color:var(--red)}
+.setup .keyinfo.good{color:var(--lime)}
 .setup .ok{color:var(--lime)}
 
 #aiCta{position:absolute;left:50%;bottom:22px;transform:translateX(-50%);z-index:4;
@@ -266,8 +270,10 @@ b,.num{font-variant-numeric:tabular-nums}
       <input type="password" id="apiKey" placeholder="sk-ant-..." autocomplete="off" spellcheck="false">
       <div class="row">
         <button class="go" id="keySave">保存</button>
+        <button id="keyTest">接続テスト</button>
         <button id="keyClear">削除</button>
       </div>
+      <p class="keyinfo" id="keyInfo"></p>
       <p class="warn">キーはこの端末のブラウザ内（localStorage）にのみ保存され、採点のたびに Anthropic API へ直接送信されます。<br>
       共有PCや、このページを公開URLに置く場合は使わないでください。</p>
     </div>
@@ -1047,11 +1053,45 @@ function setKey(v){
   renderKeyState();
 }
 function renderKeyState(){
-  const has = !!getKey();
-  $("#setupSummary").innerHTML = has
+  const k = getKey();
+  $("#setupSummary").innerHTML = k
     ? 'AI採点の設定　<span class="ok">● 設定済み</span>'
     : 'AI採点の設定（APIキーが必要です）';
-  $("#aiBtn").disabled = false;
+  const info = $("#keyInfo");
+  if (!k){ info.className = "keyinfo"; info.textContent = "未保存"; return; }
+  const shape = /^sk-ant-api\d{2}-/.test(k);
+  const clean = k === k.trim() && !/\s/.test(k);
+  info.className = "keyinfo" + (shape && clean ? "" : " bad");
+  info.innerHTML = "保存済み: " + k.slice(0,14) + "… / " + k.length + "文字" +
+    (shape ? "" : "<br>⚠ sk-ant-api… で始まっていません。コピー範囲を確認してください。") +
+    (clean ? "" : "<br>⚠ 空白か改行が混ざっています。");
+}
+
+/* 最小のリクエストを1回投げて、API の生のエラーを見せる */
+async function testKey(){
+  const btn = $("#keyTest");
+  const info = $("#keyInfo");
+  if (!getKey()){ toast("先にキーを保存してください。"); return; }
+  btn.disabled = true; btn.textContent = "確認中…";
+  try {
+    const client = await getClient();
+    const r = await client.messages.create({
+      model: AI_MODEL, max_tokens: 16,
+      messages: [{ role:"user", content:"ping" }]
+    });
+    info.className = "keyinfo good";
+    info.textContent = "✓ 接続できました（" + r.model + "）。AI採点が使えます。";
+    sfxCorrect(4);
+  } catch(e){
+    const raw = (e && e.error && e.error.error && e.error.error.message) || (e && e.message) || String(e);
+    const st = e && e.status;
+    info.className = "keyinfo bad";
+    info.innerHTML = "✕ " + (st ? "HTTP " + st : "エラー") + "<br>" + String(raw).slice(0,300).replace(/</g,"&lt;") +
+      (st === 401 ? "<br>→ キーが無効です。Console で新しいキーを発行してください。" :
+       st === 400 && /credit|balance/i.test(raw) ? "<br>→ Console の Billing でクレジットを購入してください。" :
+       st === 404 ? "<br>→ このアカウントでは指定のモデルを使えません。" : "");
+  }
+  btn.disabled = false; btn.textContent = "接続テスト";
 }
 async function getClient(){
   if (aiClient) return aiClient;
@@ -1176,7 +1216,7 @@ async function aiGrade(){
     toast(
       st === 401 ? "API キーが正しくないようです。設定を確認してください。" :
       st === 429 ? "リクエストが混み合っています。少し待ってからもう一度。" :
-      st === 400 ? "リクエストが受け付けられませんでした（" + ((e.error && e.error.error && e.error.error.message) || "400") + "）" :
+      st === 400 ? "受け付けられませんでした：" + ((e.error && e.error.error && e.error.error.message) || "400") :
       (e && e.message === "no-client") ? "API キーが設定されていません。" :
       "AI 採点に失敗しました：" + (e && e.message ? e.message : e) + "<br>ネットワークとキーを確認してください。",
       7000);
@@ -1321,6 +1361,7 @@ $("#keySave").addEventListener("click", () => {
   setKey(v); $("#apiKey").value = "";
   toast("保存しました。プリントを読み込むと AI採点 が使えます。");
 });
+$("#keyTest").addEventListener("click", testKey);
 $("#keyClear").addEventListener("click", () => { setKey(""); $("#apiKey").value = ""; toast("キーを削除しました。"); });
 $("#backBtn").addEventListener("click", () => show("startScreen"));
 $("#saveBtn").addEventListener("click", savePNG);

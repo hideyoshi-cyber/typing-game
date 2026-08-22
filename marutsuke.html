@@ -1737,15 +1737,20 @@ $("#shutter").addEventListener("click", shoot);
 $("#camFlip").addEventListener("click", flipCamera);
 $("#camCancel").addEventListener("click", () => { closeCamera(); if (queue.length){ renderTray(); show("trayScreen"); } else show("startScreen"); });
 $("#camNative").addEventListener("click", () => { closeCamera(); $("#camInput").click(); });
+function afterPick(n){
+  if (!n) return;
+  const inTray = $("#trayScreen").classList.contains("on");
+  // 1枚だけなら 迷わせない。複数枚 or トレイからの追加のときだけ 一覧を見せる。
+  if (!inTray && queue.length === 1) startQueue();
+  else { renderTray(); show("trayScreen"); }
+}
 $("#fileInput").addEventListener("change", e => {
   const n = addToQueue(Array.from(e.target.files || []));
-  e.target.value = "";
-  if (n) show("trayScreen");
+  e.target.value = ""; afterPick(n);
 });
 $("#camInput").addEventListener("change",  e => {
   const n = addToQueue(Array.from(e.target.files || []));
-  e.target.value = "";
-  if (n) show("trayScreen");
+  e.target.value = ""; afterPick(n);
 });
 $("#voiceChk").addEventListener("change", e => {
   voiceOn = e.target.checked;
@@ -1811,6 +1816,17 @@ addEventListener("paste", e => {
   for (let i=0;i<items.length;i++){
     if (/^image\//.test(items[i].type)){ loadFile(items[i].getAsFile()); break; }
   }
+});
+
+/* 想定外のエラーを 黙らせない */
+addEventListener("error", e => {
+  const m = (e && e.message) || "不明なエラー";
+  toast("エラーが起きました：<br>" + String(m).slice(0,200), 9000);
+});
+addEventListener("unhandledrejection", e => {
+  const r = e && e.reason;
+  const m = (r && (r.message || r)) || "不明なエラー";
+  toast("エラーが起きました：<br>" + String(m).slice(0,200), 9000);
 });
 
 /* しょきか */

@@ -1301,6 +1301,39 @@ function otsu(hist, total){
   }
   return th;
 }
+function bfsRect(mask, w, h, sx, sy, seen, want){
+  const qx = new Int32Array(w*h), qy = new Int32Array(w*h);
+  let head = 0, tail = 0, n = 0;
+  let x0 = sx, x1 = sx, y0 = sy, y1 = sy;
+  qx[tail] = sx; qy[tail] = sy; tail++; seen[sy*w+sx] = 1;
+  while (head < tail){
+    const x = qx[head], y = qy[head]; head++; n++;
+    if (x < x0) x0 = x; if (x > x1) x1 = x;
+    if (y < y0) y0 = y; if (y > y1) y1 = y;
+    for (let dy=-1;dy<=1;dy++) for (let dx=-1;dx<=1;dx++){
+      const nx = x+dx, ny = y+dy;
+      if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+      const p = ny*w+nx;
+      if (seen[p] || mask[p] !== want) continue;
+      seen[p] = 1; qx[tail] = nx; qy[tail] = ny; tail++;
+    }
+  }
+  return { x0:x0, y0:y0, x1:x1, y1:y1, n:n };
+}
+/* 写真には机や手や背景が写り込む。まず「紙」の範囲を切り出す。 */
+function findPaper(bright, w, h){
+  const seen = new Uint8Array(w*h);
+  let best = null;
+  const step = 3;
+  for (let y=0;y<h;y+=step) for (let x=0;x<w;x+=step){
+    const p = y*w+x;
+    if (seen[p] || !bright[p]) continue;
+    const r = bfsRect(bright, w, h, x, y, seen, 1);
+    if (!best || r.n > best.n) best = r;
+  }
+  if (!best || best.n < w*h*0.12) return null;
+  return best;
+}
 function buildInk(){
   inkMap = null;
   try {
@@ -1318,77 +1351,83 @@ function buildInk(){
       const L = (d[i]*0.299 + d[i+1]*0.587 + d[i+2]*0.114) | 0;
       lum[p] = L; hist[L]++;
     }
-    const th = otsu(hist, w*h);
-    const ink = new Uint8Array(w*h);
-    for (let p=0;p<w*h;p++) ink[p] = lum[p] < th ? 1 : 0;
+    // 1) 全体を2値化して 明るい最大の塊 ＝ 紙 とみなす
+    const th0 = otsu(hist, w*h);
+    const bright = new Uint8Array(w*h);
+    for (let p=0;p<w*h;p++) bright[p] = lum[p] >= th0 ? 1 : 0;
+    const pr = findPaper(bright, w, h);
+    const inset = Math.round(Math.min(w,h)*0.01);
+    const paper = pr
+      ? { x0:Math.max(0,pr.x0+inset), y0:Math.max(0,pr.y0+inset),
+          x1:Math.min(w-1,pr.x1-inset), y1:Math.min(h-1,pr.y1-inset) }
+      : { x0:0, y0:0, x1:w-1, y1:h-1 };
 
-    // 紙全体の 横方向の投影 → 行の帯
-    const rowSum = new Array(h);
-    for (let y=0;y<h;y++){ let n=0; const o=y*w; for (let x=0;x<w;x++) n += ink[o+x]; rowSum[y] = n; }
-    let raw = runs(rowSum, Math.max(1, w*0.012), 0);
-    // 罫線だけの帯（極端に薄い）を落とす
-    raw = raw.filter(r => r.b - r.a >= 1);
-    const hs = raw.map(r => r.b - r.a + 1).sort((a,b) => a-b);
-    const medH = hs.length ? hs[hs.length>>1] : 8;
-    inkMap = { ink:ink, w:w, h:h, sc:sc, bands:raw, medH:medH };
+    // 2) 紙の中だけで もう一度2値化する。背景が混ざると しきい値が狂う。
+    const hist2 = new Uint32Array(256); let n2 = 0;
+    for (let y=paper.y0;y<=paper.y1;y++) for (let x=paper.x0;x<=paper.x1;x++){ hist2[lum[y*w+x]]++; n2++; }
+    const th = n2 > 50 ? otsu(hist2, n2) : th0;
+    const ink = new Uint8Array(w*h);
+    for (let y=paper.y0;y<=paper.y1;y++) for (let x=paper.x0;x<=paper.x1;x++){
+      const p = y*w+x; ink[p] = lum[p] < th ? 1 : 0;
+    }
+    inkMap = { ink:ink, w:w, h:h, sc:sc, paper:paper };
   } catch(e){ inkMap = null; }
 }
-/* しきい値を超える区間をまとめる（gap 以下の隙間はつなぐ） */
-function runs(arr, th, gap){
-  const out = []; let a = -1, last = -1;
-  for (let i=0;i<arr.length;i++){
-    if (arr[i] > th){
-      if (a < 0) a = i;
-      else if (i - last - 1 > (gap || 0)){ out.push({a:a, b:last}); a = i; }
-      last = i;
+
+/* 縦書きにも横書きにも効くよう、行や列ではなく
+   提案位置のまわりの「文字のかたまり」を 2次元で探す。 */
+function snapToInk(cx, cy, halfW, halfH){
+  if (!inkMap) return null;
+  const ink = inkMap.ink, w = inkMap.w, h = inkMap.h, sc = inkMap.sc, paper = inkMap.paper;
+  const X = cx*sc, Y = cy*sc;
+  if (X < paper.x0 || X > paper.x1 || Y < paper.y0 || Y > paper.y1) return null;
+
+  const RX = clamp(Math.max(16, halfW*sc*2.2), 16, w*0.30);
+  const RY = clamp(Math.max(16, halfH*sc*2.2), 16, h*0.30);
+  const x0 = clamp(Math.round(X-RX), paper.x0, paper.x1);
+  const x1 = clamp(Math.round(X+RX), paper.x0, paper.x1);
+  const y0 = clamp(Math.round(Y-RY), paper.y0, paper.y1);
+  const y1 = clamp(Math.round(Y+RY), paper.y0, paper.y1);
+  if (x1-x0 < 6 || y1-y0 < 6) return null;
+
+  // 粗いマスに落として 隣り合う文字を つなげる（膨張のかわり）
+  const cell = clamp(Math.round(Math.min(halfW, halfH)*sc*0.5), 2, 10);
+  const gw = Math.ceil((x1-x0+1)/cell), gh = Math.ceil((y1-y0+1)/cell);
+  if (gw < 2 || gh < 2) return null;
+  const grid = new Uint8Array(gw*gh);
+  for (let y=y0;y<=y1;y++){
+    const gy = ((y-y0)/cell)|0, row = y*w;
+    for (let x=x0;x<=x1;x++) if (ink[row+x]) grid[gy*gw + (((x-x0)/cell)|0)] = 1;
+  }
+  // 提案位置のマスから連結成分をたどる。空なら いちばん近い占有マスから。
+  let gx = clamp(((X-x0)/cell)|0, 0, gw-1), gy = clamp(((Y-y0)/cell)|0, 0, gh-1);
+  if (!grid[gy*gw+gx]){
+    let bd = Infinity, bx = -1, by = -1;
+    for (let j=0;j<gh;j++) for (let i=0;i<gw;i++){
+      if (!grid[j*gw+i]) continue;
+      const dd = (i-gx)*(i-gx) + (j-gy)*(j-gy);
+      if (dd < bd){ bd = dd; bx = i; by = j; }
+    }
+    if (bx < 0) return null;
+    gx = bx; gy = by;
+  }
+  const seen = new Uint8Array(gw*gh);
+  const blob = bfsRect(grid, gw, gh, gx, gy, seen, 1);
+  if (blob.n > gw*gh*0.55) return null;      // 広がりすぎ ＝ 背景か本文
+
+  // マスの範囲を 実際のインクの外接矩形に詰め直す
+  const bx0 = clamp(x0 + blob.x0*cell, x0, x1), bx1 = clamp(x0 + (blob.x1+1)*cell - 1, x0, x1);
+  const by0 = clamp(y0 + blob.y0*cell, y0, y1), by1 = clamp(y0 + (blob.y1+1)*cell - 1, y0, y1);
+  let ix0 = bx1, ix1 = bx0, iy0 = by1, iy1 = by0, found = false;
+  for (let y=by0;y<=by1;y++){ const row = y*w;
+    for (let x=bx0;x<=bx1;x++) if (ink[row+x]){
+      found = true;
+      if (x < ix0) ix0 = x; if (x > ix1) ix1 = x;
+      if (y < iy0) iy0 = y; if (y > iy1) iy1 = y;
     }
   }
-  if (a >= 0) out.push({a:a, b:last});
-  return out;
-}
-function nearestRun(list, pos){
-  let best = null, bd = Infinity;
-  for (const r of list){
-    const d = (pos >= r.a && pos <= r.b) ? 0 : Math.min(Math.abs(pos-r.a), Math.abs(pos-r.b));
-    if (d < bd){ bd = d; best = r; }
-  }
-  return best;
-}
-/* AI の提案位置の近くにある 文字の塊を探し、その外接矩形を返す */
-function snapToInk(cx, cy, halfW, halfH){
-  if (!inkMap || !inkMap.bands || !inkMap.bands.length) return null;
-  const ink = inkMap.ink, w = inkMap.w, h = inkMap.h, sc = inkMap.sc;
-  const X = cx*sc, Y = cy*sc;
-
-  // 1) 紙全体の行構造から、提案位置に一番近い行を選ぶ
-  const band = nearestRun(inkMap.bands, Y);
-  if (!band) return null;
-  const bh = band.b - band.a + 1;
-  const cyBand = (band.a + band.b)/2;
-  if (Math.abs(Y - cyBand) > Math.max(bh*2.2, h*0.045)) return null;   // 離れすぎ
-  const ya = band.a, yb = band.b;
-
-  // 2) その行の中で、提案位置に一番近い文字の塊を選び、横の範囲を決める
-  const RX = clamp(Math.max(14, halfW*sc*2.4), 14, w*0.45);
-  const x0 = clamp(Math.round(X-RX), 0, w-1), x1 = clamp(Math.round(X+RX), 0, w-1);
-  if (x1-x0 < 5) return null;
-  const cols = [];
-  for (let x=x0;x<=x1;x++){ let n=0; for (let y=ya;y<=yb;y++) n += ink[y*w+x]; cols.push(n); }
-  const grp = nearestRun(runs(cols, 0, Math.max(2, Math.round(bh*0.5))), X-x0);
-  if (!grp) return null;
-  const xa = x0+grp.a, xb = x0+grp.b;
-  if (xb-xa < 1) return null;
-
-  // 3) その横幅の中だけで 縦に伸ばす。分数の分子・分母や 上下に散った字を ひとまとまりにする。
-  //    範囲を狭めているので、隣の行まで繋がることはない。
-  const VR = Math.max(bh*2.6, h*0.018);
-  const vy0 = clamp(Math.round(ya - VR), 0, h-1), vy1 = clamp(Math.round(yb + VR), 0, h-1);
-  const vert = [];
-  for (let y=vy0;y<=vy1;y++){ let n=0; for (let x=xa;x<=xb;x++) n += ink[y*w+x]; vert.push(n); }
-  const vrun = nearestRun(runs(vert, 0, Math.max(2, Math.round(bh*1.0))), (ya+yb)/2 - vy0);
-  const fy0 = vrun ? vy0+vrun.a : ya, fy1 = vrun ? vy0+vrun.b : yb;
-
-  return { x:(xa+xb+1)/2/sc, y:(fy0+fy1+1)/2/sc, w:(xb-xa+1)/sc, h:(fy1-fy0+1)/sc };
+  if (!found) return null;
+  return { x:(ix0+ix1+1)/2/sc, y:(iy0+iy1+1)/2/sc, w:(ix1-ix0+1)/sc, h:(iy1-iy0+1)/sc };
 }
 
 /* =======================================================
@@ -1523,7 +1562,10 @@ function gradePrompt(){
 "重要:",
 "- 読み取りに自信が持てないものを wrong にしないこと。必ず unknown にする。誤って不正解にするのが最も避けたい失敗です。",
 "- 答えが書かれていない設問は unknown にする。",
-"- box は必ず「子供が書いた答え」を囲むこと。設問文や番号ではない。",
+"- box は必ず「子供が書いた答え」を囲むこと。印刷された設問文・番号・本文ではない。",
+"- 国語のプリントは縦書きのことが多い。縦書きの答えは 縦に長い box になる。",
+"- 答えを書く欄が空欄なら unknown にして、box はその空欄の位置にする。",
+"- 紙が斜めに写っていても、box は写真の中での実際の位置で答えること。",
 "- 記述問題で正解が一意に定まらない場合は、明確な誤りがない限り correct か partial にする。",
 "- note には、unknown にした設問番号とその理由を日本語で簡潔に書く。",
 "- why は子供が読む解説です。責める書き方をせず、次に同じ問題が出たら解けるようになる書き方にしてください。",
@@ -1638,7 +1680,8 @@ async function revealGrading(data){
     const bw = sn ? sn.w : c.bw, bh = sn ? sn.h : c.bh;
     const rx = Math.max(bw*0.70, baseCanvas.width*0.022);
     const ry = Math.max(bh*0.95, baseCanvas.height*0.012);
-    placed.push({ type:c.type, x:x, y:y, r:rx, ar:clamp(ry/rx, 0.12, 1.3), it:c.it });
+    if (!insidePaper(x, y)) continue;            // 紙の外には 絶対に置かない
+    placed.push({ type:c.type, x:x, y:y, r:rx, ar:clamp(ry/rx, 0.10, 5.0), it:c.it });
   }
   if (!placed.length){
     toast("設問を読み取れませんでした。<br>プリント全体が明るく写るように撮り直すか、手動で採点してください。", 6000);
@@ -1670,6 +1713,12 @@ function renderExplain(){
       '</div>' +
       '<div class="exw">' + esc(x.why) + '</div>' +
     '</div>').join("");
+}
+function insidePaper(ix, iy){
+  if (!inkMap || !inkMap.paper) return true;
+  const p = inkMap.paper, sc = inkMap.sc;
+  const m = Math.min(inkMap.w, inkMap.h) * 0.01;
+  return ix*sc >= p.x0-m && ix*sc <= p.x1+m && iy*sc >= p.y0-m && iy*sc <= p.y1+m;
 }
 function imgToScreen(ix, iy){
   const rect = stage.getBoundingClientRect();
